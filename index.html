@@ -368,7 +368,7 @@ function me(){return data.teachers.find(t=>t.user===session.user)}
 function assigned(t,subjectId,classId,term){return data.assignments.some(a=>a.teacherId===t.id&&a.subjectId===subjectId&&a.classId===classId&&(!term || (a.term||'Term 1')===term))}
 
 const adminPages=[
- ["dashboard","Dashboard"],["profile","School Profile"],["teachers","Teachers"],["students","Students"],["studentlist","Student Lists"],
+ ["dashboard","Dashboard"],["profile","School Profile"],["teachers","Teachers"],["students","Students"],["studentlist","Student Lists"],["studentmanagement","Student Management"],
  ["classes","Classes"],["subjects","Subjects"],["assignments","Teacher Assignments"],["timetable","Smart Timetable"],["classtimetable","Class Timetable"],
  ["attendance","Attendance Management"],["staffleave","Staff Leave & Permission"],["markmonitor","Teacher & Marks Monitoring"],["assessments","All Assessments"],["results","School Results"],["resultrelease","Results Release"],["reportcards","Report Cards"],["certificate","Final Certificate"],
  ["compare","Compare Results"],["jointexam","Joint Examination"],["backup","Backup / Restore"],["systemreset","System Data Reset"]
@@ -401,13 +401,14 @@ function go(id){
    return;
  }
  const pages={
- dashboard,profile,teachers,students,studentlist,classes,subjects,assignments,timetable,classtimetable,attendance,staffleave,markmonitor,myattendance,classattendance,assessments,results,resultrelease,reportcards,certificate,compare,backup,systemreset,
+ dashboard,profile,teachers,students,studentlist,studentmanagement,classes,subjects,assignments,timetable,classtimetable,attendance,staffleave,markmonitor,myattendance,classattendance,assessments,results,resultrelease,reportcards,certificate,compare,backup,systemreset,
  tdashboard,mytimetable,tclasses,tsubjects,tstudents,enter,tresults,tprofile
  };
  document.getElementById("main").innerHTML=pages[id]();
  // The assessment page needs its student list populated after the HTML is inserted.
  if(id==="enter" && document.getElementById("es")) setTimeout(refreshEntryOptions,0);
  if(id==="studentlist") setTimeout(renderStudentDirectory,0);
+ if(id==="studentmanagement") setTimeout(loadStudentManagement,0);
  if(id==="attendance") {setTimeout(loadAttendanceRows,0);setTimeout(loadClassTeacherAssignments,0);setTimeout(loadPendingAttendanceApprovals,0);}
  if(id==="classattendance") setTimeout(loadTeacherClassAttendance,0);
  if(id==="staffleave") setTimeout(loadStaffLeaveRows,0);
@@ -512,72 +513,6 @@ async function decideStaffLeave(id,status){if(session.role!=='admin')return aler
 function myattendance(){return `<h2>My Attendance</h2><div class="notice">Your leave and permission requests are available under Staff Leave & Permission. Attendance history is limited to records allowed by your school account.</div><div class="card"><button onclick="go('staffleave')">OPEN LEAVE & PERMISSION</button><button class="secondary" onclick="loadMyAttendance()">LOAD MY ATTENDANCE</button><div id="myAttendanceRows"></div></div>`;}
 async function loadMyAttendance(){const host=document.getElementById('myAttendanceRows');if(!host)return;const {data:rows,error}=await supabaseClient.from('staff_attendance_records').select('*').eq('school_id',currentSchoolId).eq('teacher_id',session.teacherId).order('attendance_date',{ascending:false}).limit(100);if(error){host.innerHTML=`<p class="notice">${esc(error.message)}. Staff clock-in records can be enabled after the staff-attendance table is configured.</p>`;return;}host.innerHTML=(rows||[]).map(r=>`<p>${esc(r.attendance_date)} — ${esc(r.status)} — ${esc(r.check_in||'')}</p>`).join('')||'<p>No staff attendance records found.</p>';}
 
-function adminPrintAllClassReportCards(){
- if(session?.role!=='admin' || adminPreviewTeacherId) return alert('Only School Admin can print the full class set.');
- const classId=document.getElementById('adminBulkRcClass')?.value;
- const term=document.getElementById('adminBulkRcTerm')?.value || data.school.term || 'Term 1';
- if(!classId) return alert('Please select a class first.');
- const students=(data.students||[]).filter(st=>String(st.classId)===String(classId)).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
- if(!students.length) return alert('No students were found in the selected class.');
- const cards=students.map(st=>{
-  const rows=reportCardSubjectRows(st,term);
-  const entered=rows.filter(r=>r.hasResult);
-  const avg=entered.length?entered.reduce((sum,r)=>sum+Number(r.final||0),0)/entered.length:0;
-  const ranking=reportCardRanking(st,term,rows);
-  const wholeMark=v=>(v===null||v===undefined||v===''?'—':String(Math.round(Number(v))));
-  const subjectRows=rows.map(r=>{
-   const rank=ranking.subjectPositions[String(r.subjectId)];
-   return r.hasResult
-    ? [esc(r.subjectName),wholeMark(r.formative),wholeMark(r.summative),wholeMark(r.final),(rank?.position??'—'),`<span class="grade-pill grade-${grade(Number(r.final))}">${grade(Number(r.final))}</span>`,`<span class="remark-pill remark-${String(remark(Number(r.final))).toUpperCase().replace(/\s+/g,'-')}">${remark(Number(r.final))}</span>`]
-    : [esc(r.subjectName),'—','—','—','—','—','<span class="fail">MARKS PENDING</span>'];
-  });
-  const overall=ranking.fullClassAccess
-   ? (ranking.overall.complete?`<b>Overall Class Position:</b> ${ranking.overall.position}/${ranking.overall.total}`:'<b>Overall Class Position:</b> Pending (complete marks are required)')
-   : '<b>Overall Class Position:</b> Not available under subject-teacher access';
-  const logo=data.school.logoUrl?`<img src="${data.school.logoUrl}" alt="School Logo" style="max-width:120px;max-height:90px;object-fit:contain;display:block;margin:0 auto 10px">`:'';
-  const gradeValue=grade(Math.round(avg));
-  return `<section class="card report-card-design bulk-report-card">
-   ${logo}<h3 style="text-align:center">${esc(data.school.name)}</h3><div class="report-school-subtitle">Student Academic Report Card</div>
-   <div class="report-student-strip"><div class="report-info"><b>Student</b>${esc(st.name)}</div><div class="report-info"><b>Class</b>${esc(cls(st.classId))}</div><div class="report-info"><b>Academic Year / Term</b>${esc(data.school.year)} · ${esc(term)}</div></div>
-   <div class="report-card-scroll">${table(['Subject','Formative','Summative','Final','Position','Grade','Remark'],subjectRows)}</div>
-   <div class="report-summary"><div class="report-summary-item report-average-item"><b>Average</b><strong>${Math.round(avg)} / 100</strong></div><div class="report-summary-item report-grade-item"><b>Grade</b><strong><span class="grade-pill grade-${gradeValue}">${gradeValue}</span></strong></div><div class="report-summary-item report-overall-position"><b>Overall Class Position</b><strong>${overall}</strong></div></div>
-   <p class="report-note">Subject position is shown as a number among classmates with a recorded result in that subject. Tied marks receive the same position. Overall class position is calculated from complete results only.</p>
-   <p class="small"><b>Grading scale:</b> A ≥ ${Number(data.school.gradeAMin??75)}; B ≥ ${Number(data.school.gradeBMin??60)}; C ≥ ${Number(data.school.gradeCMin??50)}; D ≥ ${Number(data.school.gradeDMin??40)}; F below ${Number(data.school.gradeDMin??40)}.</p>
-  </section>`;
- }).join('');
- const win=window.open('','_blank');
- if(!win) return alert('Please allow pop-ups for VAO Academy, then try again.');
- const styles=[...document.querySelectorAll('style')].map(el=>el.textContent).join('\n');
- win.document.open();
- win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(cls(classId))} - Report Cards</title><style>${styles}
- body{background:#fff!important;padding:12px!important}
- .bulk-report-card{page-break-after:always;break-after:page;max-width:100%!important;margin:0 auto 18px!important;box-shadow:none!important}
- .bulk-report-card:last-child{page-break-after:auto;break-after:auto}
- @page{size:A4 landscape;margin:8mm}
- .bulk-print-toolbar{position:sticky;top:0;z-index:9999;display:flex;gap:10px;justify-content:center;align-items:center;padding:12px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;margin:0 auto 16px;max-width:900px}
- .bulk-print-toolbar button{border:0;border-radius:7px;padding:11px 18px;font-weight:700;cursor:pointer;background:#155eaa;color:#fff}
- .bulk-print-toolbar button.pdf{background:#166534}
- .bulk-print-help{text-align:center;font-size:13px;color:#334155;margin:0 0 14px}
- @media print{
-  /* Override the app's unrelated print rule that hides everything except the student directory. */
-  body *{visibility:visible!important}
-  body{padding:0!important}
-  .bulk-print-toolbar,.bulk-print-help{display:none!important}
-  .bulk-report-card{display:block!important;visibility:visible!important;margin:0 auto!important;page-break-after:always;break-after:page}
-  .bulk-report-card *{visibility:visible!important}
-  .bulk-report-card:last-child{page-break-after:auto;break-after:auto}
- }
- </style></head><body>
- <div class="bulk-print-toolbar">
-  <button onclick="window.print()">PRINT ALL REPORT CARDS</button>
-  <button class="pdf" onclick="window.print()">SAVE ALL AS PDF</button>
-  <button style="background:#475569" onclick="window.close()">CLOSE</button>
- </div>
- <p class="bulk-print-help">To save a PDF: click “SAVE ALL AS PDF”, then choose “Save as PDF” as the printer/destination in the print window. Choose a folder and save.</p>
- ${cards}
- </body></html>`);
- win.document.close();
-}
 function dashboard(){
  return `<h2>${esc(data.school.name)}</h2>
  <div class="grid">
@@ -587,16 +522,6 @@ function dashboard(){
  <div class="stat">Subjects<strong>${data.subjects.length}</strong></div>
  <div class="stat">Assessments<strong>${data.assessments.length}</strong></div>
  </div>
- ${session?.role==='admin' && !adminPreviewTeacherId ? `<div class="card" style="margin-top:18px">
- <h3>Print Class Report Cards</h3>
- <p class="small">School Admin can print report cards for all students in a selected class at once. Choose the class and term, then print or save as PDF.</p>
- <div class="formgrid">
- <label>Class<select id="adminBulkRcClass"><option value="">Select class</option>${data.classes.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}${c.stream?' - '+esc(c.stream):''}</option>`).join('')}</select></label>
- <label>Term<select id="adminBulkRcTerm">${termOptions(data.school.term||'Term 1')}</select></label>
- </div>
- <div class="toolbar"><button onclick="adminPrintAllClassReportCards()">PRINT ALL STUDENTS' REPORT CARDS</button></div>
- <p class="small">This function is available to School Admin only. It does not change marks or student records.</p>
- </div>` : ''}
  <div class="notice">All school modules are connected in this integrated prototype. The final online version will replace browser storage with a hosted database and server-side school isolation.</div>`;
 }
 function scheduleRowsForTerm(term,type){
@@ -832,12 +757,13 @@ function students(){
      <label class="secondary" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;padding:10px 14px;border-radius:8px;color:#fff">UPLOAD COMPLETED FORM<input id="studentRegistrationFile" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadStudentRegistrationForm(this)"></label>
    </div>
    <p class="small">Download the Excel form, enter one student per row, then upload it. Use the exact class name shown in VAO Academy. Leave unknown optional fields blank.</p>
+   <div class="notice" style="margin:12px 0"><b>Enrollment History Status:</b> ${(data.students||[]).filter(x=>x.historyStatus==='complete').length} History Completed &nbsp; | &nbsp; ${(data.students||[]).filter(x=>x.historyStatus==='current_recorded').length} Current Enrollment Recorded &nbsp; | &nbsp; ${(data.students||[]).filter(x=>x.historyStatus==='pending').length} Historical Enrollment Pending. Existing students can continue using the system while their verified past history is entered later. New registrations continue to create their current-year enrollment automatically.</div>
    <div class="formgrid">
      <label>Full Name<input id="sn" placeholder="Student full name"></label>
-     <label>Admission No.<input id="sa" placeholder="Admission / Registration No."></label>
+     <label>Admission No.<div style="display:flex;gap:5px"><input id="sa" placeholder="Generate or enter manually"><button type="button" class="secondary" onclick="generateAdmissionNumber()">GENERATE</button></div></label>
      <label>Date of Birth<input id="sdob" type="date"></label>
      <label>Gender<select id="sgender"><option value="">Select</option><option>Male</option><option>Female</option></select></label>
-     <label>Class<select id="sc">${data.classes.map(c=>`<option value="${c.id}">${esc(cls(c.id))}</option>`).join('')}</select></label>
+     <label>Class<select id="sc">${data.classes.filter(c=>c.status!=='inactive').map(c=>`<option value="${c.id}">${esc(cls(c.id))}</option>`).join('')}</select></label>
      <label>Admission Date<input id="sadmission" type="date"></label>
      <label>Nationality<input id="snationality" placeholder="Nationality"></label>
      <label>Religion<input id="sreligion" placeholder="Religion"></label>
@@ -2187,47 +2113,6 @@ function tresults(){
  .report-card-design .report-overall-position strong{font-size:16px!important}
 }
 
-
-/* Teacher Pending Tasks dashboard */
-.pending-summary-grid .stat{min-height:104px}
-.pending-teacher-list{display:grid;gap:16px;margin-top:18px}
-.pending-teacher-card{background:#fff;border:1px solid #dbe5ef;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px rgba(15,23,42,.05)}
-.pending-teacher-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;background:#eef5fb;border-bottom:1px solid #dbe5ef}
-.pending-teacher-heading h3{margin:0 0 4px;font-size:18px;color:#12345a}
-.pending-teacher-heading span{font-size:13px;color:#526579}
-.pending-teacher-badge{background:#fff3df;color:#a65308!important;border:1px solid #f4d3a3;border-radius:999px;padding:6px 10px;font-weight:700;white-space:nowrap}
-.pending-task-row{display:grid;grid-template-columns:minmax(170px,1.5fr) minmax(100px,.6fr) minmax(130px,1fr) auto;gap:14px;align-items:center;padding:14px 18px;border-bottom:1px solid #edf1f5}
-.pending-task-row:last-child{border-bottom:0}
-.pending-task-title{font-weight:700;color:#172f4d}
-.pending-task-meta{font-size:13px;color:#64748b;margin-top:4px}
-.pending-task-count strong{display:block;color:#12345a;font-size:16px}
-.pending-task-count span{display:block;color:#b45309;font-size:12px;font-weight:700;margin-top:3px}
-.pending-progress-track{height:8px;border-radius:99px;background:#e8eef5;overflow:hidden}
-.pending-progress-track span{display:block;height:100%;background:#27845b;border-radius:99px}
-.pending-task-progress small{display:block;color:#64748b;margin-top:5px;font-size:11px}
-.pending-task-action button{white-space:nowrap}
-.pending-empty{text-align:center;padding:28px}
-@media(max-width:760px){
- .pending-task-row{grid-template-columns:1fr 1fr;gap:10px}
- .pending-task-progress{grid-column:1/2}
- .pending-task-action{grid-column:2/3;justify-self:end}
- .pending-teacher-heading{align-items:flex-start;flex-direction:column}
-}
-
-
-/* Compact teacher list: keep individual assessments collapsed until requested */
-.pending-teacher-details{border-top:1px solid #edf1f5}
-.pending-teacher-details>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;color:#155eaa;font-weight:700;font-size:14px}
-.pending-teacher-details>summary::-webkit-details-marker{display:none}
-.pending-teacher-details>summary:after{content:"＋";font-size:18px;color:#155eaa}
-.pending-teacher-details[open]>summary:after{content:"−"}
-.pending-teacher-details>summary span{margin-left:auto;background:#eaf2fb;color:#174b7a;border-radius:20px;padding:3px 9px;font-size:12px}
-.pending-teacher-details .pending-task-list{margin:0}
-.pending-teacher-details:not([open]){padding-bottom:0}
-.pending-teacher-heading{padding:13px 18px}
-.pending-teacher-heading h3{font-size:17px}
-.pending-teacher-heading>div>span{font-size:12px}
-
 </style><div class="vao-results-wrap"><table class="vao-results"><thead><tr><th class="vao-title" colspan="2"></th><th class="vao-title" colspan="${visibleSubjectIds.length*5+4}">${esc(data.school.name.toUpperCase())}<br>${esc(String(selectedTerm).toUpperCase())} RESULT — ${esc(cls(selectedClass).toUpperCase())}</th></tr><tr><th rowspan="2">S/N</th><th rowspan="2">NAME</th>${subjectHead}<th rowspan="2">TOTAL</th><th rowspan="2">AVERAGE</th><th rowspan="2">GRADE</th><th rowspan="2">POSITION</th></tr><tr>${subHead}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="notice">No results are available for ${esc(cls(selectedClass))} in ${esc(selectedTerm)}.</div>`;
  return `<h2>Class Results</h2><p class="small">This result sheet uses the current school's name. Select term, class and subject. Formative Avg shows the formative score already recorded for each student in that subject (out of 40). Total, average and overall position still use all available subjects in the class.</p><div class="toolbar"><label>Term<select id="trTerm" onchange="teacherSelectedResultTerm=this.value;go('tresults')">${termOptions(selectedTerm)}</select></label><label>Class<select id="trClass" onchange="teacherSelectedResultClass=this.value;teacherSelectedResultSubject='all';go('tresults')">${classOptions}</select></label><label>Subject<select id="trSubject" onchange="teacherSelectedResultSubject=this.value;go('tresults')">${subjectOptions}</select></label></div><div class="card" style="overflow-x:auto"><p><b>School:</b> ${esc(data.school.name)} &nbsp; | &nbsp; <b>Class:</b> ${esc(cls(selectedClass))} &nbsp; | &nbsp; <b>Term:</b> ${esc(selectedTerm)} &nbsp; | &nbsp; <b>Students:</b> ${students.length}</p>${resultTable}</div>`;
 }
@@ -2387,10 +2272,10 @@ async function loadOnlineData() {
   emergencyName:t.emergency_contact_name||'',emergencyPhone:t.emergency_contact_phone||'',emergencyRelationship:t.emergency_contact_relationship||'',
   profileSelfEditEnabled:t.profile_self_edit_enabled===true
 }));
-  data.classes = classesR.map(c=>({id:c.id,name:c.name,stream:c.stream||'',academic_year:c.academic_year||''}));
+  data.classes = classesR.map(c=>({id:c.id,name:c.name,stream:c.stream||'',academic_year:c.academic_year||'',status:c.status||'active',sort_order:Number(c.sort_order||0),is_final:c.is_final===true,next_class_id:c.next_class_id||null}));
   data.subjects = subjectsR.map(x=>({id:x.id,name:x.name,code:x.code||''}));
   data.students = studentsR.map(x=>({
-    id:x.id,name:x.name,admission:x.reg_number||'',classId:x.class_id,email:x.email||'',
+    id:x.id,name:x.name,admission:x.admission_no||x.reg_number||'',classId:x.class_id,email:x.email||'',historyStatus:x.history_status||'pending',
     dateOfBirth:x.date_of_birth||'',gender:x.gender||'',admissionDate:x.admission_date||'',
     nationality:x.nationality||'',religion:x.religion||'',address:x.address||'',phone:x.phone||'',photoUrl:x.photo_url||'',
     fatherName:x.father_name||'',fatherPhone:x.father_phone||'',fatherEmail:x.father_email||'',fatherStatus:x.father_status||'',
@@ -2626,6 +2511,7 @@ async function uploadStudentRegistrationForm(input){
  const file=input.files?.[0];if(!file)return;
  if(!window.XLSX){alert('Excel support is still loading. Please try again.');input.value='';return;}
  if(session?.role!=='admin'){alert('Only a School Admin can upload student registrations.');input.value='';return;}
+ if(!supabaseClient||!currentSchoolId){alert('Online Supabase session is required.');input.value='';return;}
  try{
   const buf=await file.arrayBuffer();const wb=XLSX.read(buf,{type:'array',cellDates:true});const ws=wb.Sheets[wb.SheetNames[0]];
   const rows=XLSX.utils.sheet_to_json(ws,{defval:'',raw:true});
@@ -2634,75 +2520,49 @@ async function uploadStudentRegistrationForm(input){
   const aliases={name:['fullname','studentname','name'],admission:['admissionno','admissionnumber','registrationno','regnumber'],className:['class','classname'],dob:['dateofbirthyyyymmdd','dateofbirth','dob'],gender:['gender'],admissionDate:['admissiondateyyyymmdd','admissiondate'],nationality:['nationality'],religion:['religion'],phone:['studentphone','phone'],email:['studentemail','email'],address:['address'],fatherName:['fathersfullname','fathername'],fatherPhone:['fathersphone','fatherphone'],fatherEmail:['fathersemail','fatheremail'],fatherStatus:['fathersstatus','fatherstatus'],motherName:['mothersfullname','mothername'],motherPhone:['mothersphone','motherphone'],motherEmail:['mothersemail','motheremail'],motherStatus:['mothersstatus','motherstatus'],guardianName:['guardiansfullname','guardianname'],guardianRelationship:['guardianrelationship','relationship'],guardianPhone:['guardianphone'],guardianEmail:['guardianemail'],guardianAddress:['guardianaddress']};
   const keys=Object.keys(rows[0]);const find=(row,field)=>{const allowed=aliases[field]||[];const k=keys.find(key=>allowed.includes(norm(key)));return k===undefined?'':row[k];};
   if(!keys.some(k=>aliases.name.includes(norm(k)))||!keys.some(k=>aliases.className.includes(norm(k))))throw new Error('Required columns not found. Please use the downloaded template without changing the headings.');
+  const year=Number(data.school?.year)||new Date().getFullYear();
   let added=0,skipped=0,errors=[];
+  const seenAdmissions=new Set((data.students||[]).map(st=>String(st.admission||'').trim().toLowerCase()).filter(Boolean));
   for(let i=0;i<rows.length;i++){
-   const r=rows[i],name=String(find(r,'name')||'').trim(),className=String(find(r,'className')||'').trim(),admission=String(find(r,'admission')||'').trim();
+   const r=rows[i],name=String(find(r,'name')||'').trim(),className=String(find(r,'className')||'').trim();
+   let admission=String(find(r,'admission')||'').trim();
    if(!name&&!className&&!admission)continue;
    if(!name||!className){skipped++;errors.push(`Row ${i+2}: Full Name and Class are required.`);continue;}
    const c=data.classes.find(c=>String(cls(c.id)||c.name||'').trim().toLowerCase()===className.toLowerCase()||String(c.name||'').trim().toLowerCase()===className.toLowerCase());
    if(!c){skipped++;errors.push(`Row ${i+2}: Class "${className}" was not found.`);continue;}
-   if(admission&&data.students.some(st=>String(st.admission||'').trim().toLowerCase()===admission.toLowerCase())){skipped++;errors.push(`Row ${i+2}: Admission No. "${admission}" already exists in the loaded school data.`);continue;}
+   if(admission&&seenAdmissions.has(admission.toLowerCase())){skipped++;errors.push(`Row ${i+2}: Admission No. "${admission}" already exists in this school or upload.`);continue;}
+   if(!admission){
+    const {data:number,error:numberError}=await supabaseClient.rpc('next_admission_number',{p_school_id:currentSchoolId,p_year:year});
+    if(numberError){skipped++;errors.push(`Row ${i+2} (${name}): Admission number generation failed: ${numberError.message}`);continue;}
+    admission=String(number||'').trim();
+    if(!admission){skipped++;errors.push(`Row ${i+2} (${name}): No Admission Number was generated.`);continue;}
+   }
    const val=f=>{const v=find(r,f);return v===undefined||v===null||String(v).trim()===''?null:String(v).trim();};
-   const payload={school_id:currentSchoolId,name,reg_number:admission||null,class_id:c.id,class:cls(c.id)||c.name||null,
-    date_of_birth:studentImportDate(find(r,'dob')),gender:val('gender'),admission_date:studentImportDate(find(r,'admissionDate')),
+   const payload={school_id:currentSchoolId,name,admission_no:admission,reg_number:admission,class_id:c.id,class:cls(c.id)||c.name||null,
+    academic_year:year,date_of_birth:studentImportDate(find(r,'dob')),gender:val('gender'),admission_date:studentImportDate(find(r,'admissionDate')),
     nationality:val('nationality'),religion:val('religion'),phone:val('phone'),email:val('email'),address:val('address'),photo_url:null,
     father_name:val('fatherName'),father_phone:val('fatherPhone'),father_email:val('fatherEmail'),father_status:val('fatherStatus'),
     mother_name:val('motherName'),mother_phone:val('motherPhone'),mother_email:val('motherEmail'),mother_status:val('motherStatus'),
     guardian_name:val('guardianName'),guardian_relationship:val('guardianRelationship'),guardian_phone:val('guardianPhone'),guardian_email:val('guardianEmail'),guardian_address:val('guardianAddress')};
-   const {error}=await supabaseClient.from('students').insert(payload);
-   if(error){skipped++;errors.push(`Row ${i+2} (${name}): ${error.message}`);}else added++;
+   const {data:student,error}=await supabaseClient.from('students').insert(payload).select('id').single();
+   if(error){skipped++;errors.push(`Row ${i+2} (${name}): ${error.message}`);continue;}
+   const {error:enrollmentError}=await supabaseClient.from('student_enrollments').insert({school_id:currentSchoolId,student_id:student.id,academic_year:year,class_id:c.id,enrollment_status:'active',started_at:payload.admission_date||new Date().toISOString().slice(0,10),created_by:currentUser?.id||null});
+   if(enrollmentError){skipped++;errors.push(`Row ${i+2} (${name}): Student saved, but enrollment history failed: ${enrollmentError.message}`);}
+   else {
+    const {error:statusError}=await supabaseClient.from('students').update({history_status:'current_recorded'}).eq('id',student.id).eq('school_id',currentSchoolId);
+    if(statusError){skipped++;errors.push(`Row ${i+2} (${name}): Enrollment saved, but history status could not be updated: ${statusError.message}`);}
+    else {added++;seenAdmissions.add(admission.toLowerCase());}
+   }
   }
   await loadOnlineData();go('students');
-  let msg=`Student import completed. Added: ${added}. Skipped: ${skipped}.`;
+  let msg=`Student import completed. Added with enrollment history: ${added}. Skipped or requiring attention: ${skipped}.`;
   if(errors.length)msg+='\n\nDetails (first 10):\n'+errors.slice(0,10).join('\n');
   alert(msg);
  }catch(e){alert('Could not import student form: '+(e.message||e));}
  finally{input.value='';}
 }
 
-async function addStudent(){
-  const n=document.getElementById('sn').value.trim();
-  if(!n)return alert('Enter student full name.');
-  let photoUrl=null;
-  const photo=document.getElementById('sphoto')?.files?.[0];
-  if(photo){
-    if(photo.size>2*1024*1024)return alert('Student photo must be 2 MB or smaller.');
-    photoUrl=await fileToDataUrl(photo);
-  }
-  const classId=document.getElementById('sc').value||null;
-  const payload={
-    school_id:currentSchoolId,name:n,
-    reg_number:document.getElementById('sa').value.trim()||null,
-    class_id:classId,class:cls(classId)||null,
-    date_of_birth:document.getElementById('sdob').value||null,
-    gender:document.getElementById('sgender').value||null,
-    admission_date:document.getElementById('sadmission').value||null,
-    nationality:document.getElementById('snationality').value.trim()||null,
-    religion:document.getElementById('sreligion').value.trim()||null,
-    address:document.getElementById('saddress').value.trim()||null,
-    phone:document.getElementById('sphone').value.trim()||null,
-    email:document.getElementById('semail').value.trim()||null,
-    photo_url:photoUrl,
-    father_name:document.getElementById('sfatherName').value.trim()||null,
-    father_phone:document.getElementById('sfatherPhone').value.trim()||null,
-    father_email:document.getElementById('sfatherEmail').value.trim()||null,
-    father_status:document.getElementById('sfatherStatus').value||null,
-    mother_name:document.getElementById('smotherName').value.trim()||null,
-    mother_phone:document.getElementById('smotherPhone').value.trim()||null,
-    mother_email:document.getElementById('smotherEmail').value.trim()||null,
-    mother_status:document.getElementById('smotherStatus').value||null,
-    guardian_name:document.getElementById('sguardianName').value.trim()||null,
-    guardian_relationship:document.getElementById('sguardianRelationship').value.trim()||null,
-    guardian_phone:document.getElementById('sguardianPhone').value.trim()||null,
-    guardian_email:document.getElementById('sguardianEmail').value.trim()||null,
-    guardian_address:document.getElementById('sguardianAddress').value.trim()||null
-  };
-  const {error}=await supabaseClient.from('students').insert(payload);
-  if(error)return alert(error.message);
-  await loadOnlineData();
-  alert('Student registered successfully.');
-  go('students');
-}
+// Legacy duplicate addStudent removed; the integrated implementation is defined below.
 async function deleteStudent(id){
   if(!confirm('Delete this student?'))return;
   const {error}=await supabaseClient.from('students').delete().eq('id',id).eq('school_id',currentSchoolId); if(error)return alert(error.message);
@@ -2718,6 +2578,7 @@ async function saveStudentProfile(id){
  const classId=document.getElementById('esp_class').value||null;
  const payload={
   name:document.getElementById('esp_name').value.trim(),
+  admission_no:document.getElementById('esp_admission').value.trim()||null,
   reg_number:document.getElementById('esp_admission').value.trim()||null,
   class_id:classId,
   class:cls(classId)||null,
@@ -2814,65 +2675,15 @@ function markmonitor(){
  const teacherFilter=adminMarkTeacherFilter;
  const classFilter=adminMarkClassFilter;
  const subjectFilter=adminMarkSubjectFilter;
- const scoped=rows.filter(r=>
-  (teacherFilter==='all'||String(r.a.teacherId)===String(teacherFilter)) &&
-  (classFilter==='all'||String(r.a.classId)===String(classFilter)) &&
-  (subjectFilter==='all'||String(r.a.subjectId)===String(subjectFilter))
- );
- const pendingRows=scoped.filter(r=>r.total>0 && r.pending>0);
- const total=pendingRows.reduce((n,r)=>n+r.total,0);
- const entered=pendingRows.reduce((n,r)=>n+r.entered,0);
- const pending=pendingRows.reduce((n,r)=>n+r.pending,0);
- const pct=total?Math.round(entered/total*100):0;
- const groups=new Map();
- pendingRows.forEach(r=>{
-  const key=String(r.a.teacherId);
-  if(!groups.has(key))groups.set(key,{teacher:r.teacher,teacherId:r.a.teacherId,tasks:[]});
-  groups.get(key).tasks.push(r);
- });
- const teacherGroups=[...groups.values()].sort((a,b)=>(a.teacher?.name||'').localeCompare(b.teacher?.name||''));
- const cards=teacherGroups.map(g=>{
-  const taskMarkup=g.tasks.map(r=>{
-   const type=r.sch.activityType||'Assessment';
-   const label=(type==='exam'?'Exam / Summative':type==='assignment'?'Assignment / Project':type.charAt(0).toUpperCase()+type.slice(1))+' '+r.sch.activityNumber;
-   const progress=r.total?Math.round(r.entered/r.total*100):0;
-   const status=r.entered===0?'Not Started':'In Progress';
-   return `<div class="pending-task-row">
-    <div class="pending-task-main"><div class="pending-task-title">${esc(label)}</div><div class="pending-task-meta">${esc(r.cl?cls(r.cl.id):'Class')} · ${esc(r.subject?.name||'Subject')}</div></div>
-    <div class="pending-task-count"><strong>${r.entered}/${r.total}</strong><span>${r.pending} pending</span></div>
-    <div class="pending-task-progress"><div class="pending-progress-track"><span style="width:${progress}%"></span></div><small>${progress}% · ${status}</small></div>
-    <div class="pending-task-action"><button onclick="adminOpenTask('${r.sch.id}','${r.a.teacherId}','${r.a.subjectId}','${r.a.classId}')">VIEW / EDIT</button></div>
-   </div>`;
-  }).join('');
-  const missing=g.tasks.reduce((n,r)=>n+r.pending,0);
-  const taskSummary=g.tasks.length===1?'1 unfinished assessment':`${g.tasks.length} unfinished assessments`;
-  return `<section class="pending-teacher-card">
-   <div class="pending-teacher-heading">
-    <div><h3>${esc(g.teacher?.name||'Teacher')}</h3><span>${taskSummary} · ${missing} marks missing</span></div>
-    <span class="pending-teacher-badge">PENDING</span>
-   </div>
-   <details class="pending-teacher-details">
-    <summary>View pending assessments <span>${g.tasks.length}</span></summary>
-    <div class="pending-task-list">${taskMarkup}</div>
-   </details>
-  </section>`;
- }).join('');
- return `<h2>Teacher Pending Tasks</h2>
- <p class="notice">This page shows only assessments that still have missing marks. Each teacher is listed once; completed assessments and teachers without pending work are hidden.</p>
- <div class="formgrid">
-  <label>Term<select id="mmTerm" onchange="adminMarkTerm=this.value;go('markmonitor')">${termOptions(term)}</select></label>
-  <label>Teacher<select id="mmTeacher" onchange="adminMarkTeacherFilter=this.value;go('markmonitor')">${markMonitorOptions(data.teachers,teacherFilter,'All Teachers')}</select></label>
-  <label>Class<select id="mmClass" onchange="adminMarkClassFilter=this.value;go('markmonitor')">${markMonitorOptions(data.classes.map(c=>({id:c.id,name:cls(c.id)})),classFilter,'All Classes')}</select></label>
-  <label>Subject<select id="mmSubject" onchange="adminMarkSubjectFilter=this.value;go('markmonitor')">${markMonitorOptions(data.subjects,subjectFilter,'All Subjects')}</select></label>
- </div>
- <div class="grid pending-summary-grid">
-  <div class="stat">Teachers with pending work<strong>${teacherGroups.length}</strong></div>
-  <div class="stat">Pending assessments<strong>${pendingRows.length}</strong></div>
-  <div class="stat">Marks still missing<strong>${pending}</strong></div>
-  <div class="stat">Progress on pending tasks<strong>${pct}%</strong></div>
- </div>
- <div class="pending-teacher-list">${cards||`<div class="card pending-empty"><h3>All caught up!</h3><p>No pending assessments were found for the selected filters and term.</p></div>`}</div>
- <div id="adminMarkEditor"></div>`;
+ const filtered=rows.filter(r=>(teacherFilter==='all'||String(r.a.teacherId)===teacherFilter)&&(classFilter==='all'||String(r.a.classId)===classFilter)&&(subjectFilter==='all'||String(r.a.subjectId)===subjectFilter));
+ const total=filtered.reduce((n,r)=>n+r.total,0),entered=filtered.reduce((n,r)=>n+r.entered,0),pending=Math.max(0,total-entered),pct=total?Math.round(entered/total*100):0;
+ return `<h2>Teacher & Marks Monitoring</h2><p class="notice">Monitor marks for this school only. A mark is counted as entered when a saved score exists for the student and scheduled activity.</p>
+ <div class="formgrid"><label>Term<select id="mmTerm" onchange="adminMarkTerm=this.value;go('markmonitor')">${termOptions(term)}</select></label>
+ <label>Teacher<select id="mmTeacher" onchange="adminMarkTeacherFilter=this.value;go('markmonitor')">${markMonitorOptions(data.teachers,teacherFilter,'All Teachers')}</select></label>
+ <label>Class<select id="mmClass" onchange="adminMarkClassFilter=this.value;go('markmonitor')">${markMonitorOptions(data.classes.map(c=>({id:c.id,name:cls(c.id)})),classFilter,'All Classes')}</select></label>
+ <label>Subject<select id="mmSubject" onchange="adminMarkSubjectFilter=this.value;go('markmonitor')">${markMonitorOptions(data.subjects,subjectFilter,'All Subjects')}</select></label></div>
+ <div class="grid"><div class="stat">Expected Marks<strong>${total}</strong></div><div class="stat">Entered<strong>${entered}</strong></div><div class="stat">Pending<strong>${pending}</strong></div><div class="stat">Completion<strong>${pct}%</strong></div></div>
+ <div class="card"><h3>Assessment completion by teacher</h3>${filtered.length?`<div class="table-wrap" style="overflow-x:auto"><table><thead><tr><th>Teacher</th><th>Class</th><th>Subject</th><th>Assessment</th><th>Entered</th><th>Pending</th><th>Progress</th><th>Action</th></tr></thead><tbody>${filtered.map(r=>{const label=(r.sch.activityType==='exam'?'Exam / Summative':r.sch.activityType==='assignment'?'Assignment / Project':r.sch.activityType[0].toUpperCase()+r.sch.activityType.slice(1))+' '+r.sch.activityNumber;return `<tr><td>${esc(r.teacher?.name||'Teacher')}</td><td>${esc(r.cl?cls(r.cl.id):'Class')}</td><td>${esc(r.subject?.name||'Subject')}</td><td>${esc(label)}</td><td>${r.entered}/${r.total}</td><td><b style="color:${r.pending?'#b45309':'#15803d'}">${r.pending}</b></td><td>${r.total?Math.round(r.entered/r.total*100):0}%</td><td><button onclick="adminOpenTask('${r.sch.id}','${r.a.teacherId}','${r.a.subjectId}','${r.a.classId}')">VIEW / EDIT</button></td></tr>`}).join('')}</tbody></table></div>`:'<p>No teacher assignments or active assessment schedules found for this term.</p>'}</div><div id="adminMarkEditor"></div>`;
 }
 async function loadAdminMarkMonitor(){
  if(session?.role!=='admin')return;
@@ -3429,5 +3240,143 @@ async function deleteTeacher(id){
 })();
 
 </script>
+
+<script>
+// ===== VAO Academy Student Management integration (additive; preserves existing modules) =====
+function studentmanagement(){
+ const year=Number(data.school?.year)||new Date().getFullYear();
+ return `<h2>Student Management</h2>
+ <p class="notice">Manage this school's class structure, admission number format, academic-year controls and student promotion. Changes are restricted to the signed-in school.</p>
+ <div class="card"><h3>Class & Stream Management</h3>
+ <div class="formgrid"><label>Class / Level Name<input id="smClassName" placeholder="e.g. Grade 1"></label><label>Stream (optional)<input id="smClassStream" placeholder="e.g. A — leave blank if no stream"></label><label>Display Order<input id="smClassOrder" type="number" min="0" value="0"></label><label>Next Class<select id="smNextClass"><option value="">Select after adding / optional</option>${(data.classes||[]).filter(c=>c.status!=='inactive').map(c=>`<option value="${esc(c.id)}">${esc(cls(c.id))}</option>`).join('')}</select></label></div><label style="display:flex;align-items:center;gap:8px;margin:10px 0"><input id="smIsFinal" type="checkbox" style="width:auto"> Mark as final class (no next class)</label>
+ <button onclick="smAddClass()">ADD CLASS / STREAM</button><div id="smClasses" style="margin-top:14px">Loading classes…</div></div>
+ <div class="card"><h3>Admission Number Settings</h3><p class="small">Available tokens: <b>{SCHOOL}</b>, <b>{YEAR}</b>, <b>{NUMBER}</b>. Example: TFS/{YEAR}/{NUMBER}</p>
+ <div class="formgrid"><label>School Code<input id="smSchoolCode" placeholder="TFS" oninput="smUpdateAdmissionPreview()"></label><label>Number Pattern<input id="smPattern" value="{SCHOOL}/{YEAR}/{NUMBER}" oninput="smUpdateAdmissionPreview()"></label><label>Number Padding<select id="smPadding" onchange="smUpdateAdmissionPreview()"><option>3</option><option>4</option><option>5</option><option>6</option></select></label></div><button onclick="smSaveAdmissionSettings()">SAVE NUMBER SETTINGS</button><div id="smAdmissionPreview" class="notice" style="margin-top:12px">Example: TFS/2026/001</div><div id="smAdmissionStatus" class="small"></div></div>
+ <div class="card"><h3>Academic Year Control</h3><div class="formgrid"><label>Academic Year<input id="smYear" type="number" value="${year}" oninput="smUpdateAdmissionPreview()"></label><label>Minimum Exam Pass (%)<input id="smPass" type="number" min="0" max="100" value="50"></label><label>Minimum Attendance (%)<input id="smAttendance" type="number" min="0" max="100" value="75"></label></div><button onclick="smCloseYear()">CLOSE ACADEMIC YEAR</button><button class="secondary" onclick="smReopenYear()">REOPEN YEAR</button><div id="smYearStatus" class="small"></div></div>
+ <div class="card"><h3>Promotion Preparation</h3><p class="small">Create a promotion batch after closing the academic year. The system stores each student's decision separately. Do not confirm until decisions have been reviewed.</p><div class="formgrid"><label>From Year<input id="smFromYear" type="number" value="${year}"></label><label>To Year<input id="smToYear" type="number" value="${year+1}"></label></div><button onclick="smCreatePromotionBatch()">CREATE PROMOTION BATCH</button><div id="smPromotionStatus"></div></div>
+ <div class="card"><h3>Inter-School Transfer Requests</h3><p class="small">Requests received by this school can be accepted or rejected after review.</p><button class="secondary" onclick="smLoadTransfers()">REFRESH TRANSFER REQUESTS</button><div id="smTransfers">Press refresh to load requests.</div></div>`;
+}
+async function loadStudentManagement(){
+ if(session?.role!=='admin')return;
+ const host=document.getElementById('smClasses');
+ if(host){
+  const rows=(data.classes||[]).slice().sort((a,b)=>a.name.localeCompare(b.name)||a.stream.localeCompare(b.stream));
+  host.innerHTML=rows.length?`<div style="overflow-x:auto"><table><thead><tr><th>Class</th><th>Stream</th><th>Students</th><th>Order</th><th>Action</th></tr></thead><tbody>${rows.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.stream||'—')}</td><td>${data.students.filter(x=>String(x.classId)===String(c.id)).length}</td><td>${Number(c.sort_order||0)}</td><td><button class="secondary" onclick="smEditClass('${c.id}')">EDIT</button><button class="danger" onclick="smDeactivateClass('${c.id}')">DEACTIVATE</button></td></tr>`).join('')}</tbody></table></div>`:'<p>No classes configured yet.</p>';
+ }
+ const {data:cfg,error}=await supabaseClient.from('school_admission_settings').select('*').eq('school_id',currentSchoolId).maybeSingle();
+ if(error){const e=document.getElementById('smAdmissionStatus');if(e)e.textContent='Could not load admission settings: '+error.message;}
+ else if(cfg){document.getElementById('smSchoolCode').value=cfg.school_code||data.school.code||'STU';document.getElementById('smPattern').value=cfg.number_pattern||'{SCHOOL}/{YEAR}/{NUMBER}';document.getElementById('smPadding').value=String(cfg.number_padding||3);}
+ smUpdateAdmissionPreview();
+ await smLoadTransfers();
+}
+async function smAddClass(){
+ const name=document.getElementById('smClassName')?.value.trim();const stream=document.getElementById('smClassStream')?.value.trim();
+ if(!name)return alert('Enter the class / level name.');
+ if(!supabaseClient||!currentSchoolId)return alert('Supabase session is required.');
+ const duplicate=(data.classes||[]).some(c=>String(c.name).trim().toLowerCase()===name.toLowerCase()&&String(c.stream||'').trim().toLowerCase()===(stream||'').toLowerCase()&&c.status!=='inactive');
+ if(duplicate)return alert('This class and stream already exist.');
+ const isFinal=!!document.getElementById('smIsFinal')?.checked;const nextClassId=document.getElementById('smNextClass')?.value||null;if(isFinal&&nextClassId)return alert('A final class cannot have a Next Class.');const payload={school_id:currentSchoolId,name,stream:stream||null,academic_year:String(data.school.year||new Date().getFullYear()),status:'active',sort_order:Number(document.getElementById('smClassOrder')?.value||0),next_class_id:nextClassId,is_final:isFinal};
+ const {error}=await supabaseClient.from('classes').insert(payload);
+ if(error)return alert('Could not add class: '+error.message);
+ await loadOnlineData();go('studentmanagement');
+}
+async function smEditClass(id){
+ const c=data.classes.find(x=>String(x.id)===String(id));if(!c)return;
+ const name=prompt('Class / level name:',c.name);if(name===null)return;if(!name.trim())return alert('Class name cannot be empty.');
+ const stream=prompt('Stream (leave blank if none):',c.stream||'');if(stream===null)return;
+ const order=prompt('Display order:',String(c.sort_order||0));if(order===null)return;
+ const isFinal=confirm('Is this the final class/level? Press OK for YES, Cancel for NO.');let nextClassId=null;
+ if(!isFinal){const choices=(data.classes||[]).filter(x=>String(x.id)!==String(id)&&x.status!=='inactive');const choiceText=choices.map(x=>x.id+' = '+cls(x.id)).join('\n');const picked=prompt('Enter the ID of the next class, or leave blank for no next class:\n'+choiceText,c.next_class_id||'');if(picked===null)return;if(picked.trim()&&!choices.some(x=>String(x.id)===picked.trim()))return alert('Selected Next Class ID is not in this school.');nextClassId=picked.trim()||null;}
+ const {error}=await supabaseClient.from('classes').update({name:name.trim(),stream:stream.trim()||null,sort_order:Number(order)||0,is_final:isFinal,next_class_id:nextClassId}).eq('id',id).eq('school_id',currentSchoolId);
+ if(error)return alert(error.message);await loadOnlineData();go('studentmanagement');
+}
+async function smDeactivateClass(id){
+ const c=data.classes.find(x=>String(x.id)===String(id));if(!c)return;
+ const referenced=(data.classes||[]).some(x=>String(x.next_class_id||'')===String(id)&&x.status!=='inactive');if(referenced)return alert('Another active class currently points to this class as its Next Class. Update that class first.');
+ if(data.students.some(s=>String(s.classId)===String(id)))return alert('This class still has students. Move or reassign them before deactivating it.');
+ if(!confirm('Deactivate '+cls(id)+'? Historical records will not be deleted.'))return;
+ const {error}=await supabaseClient.from('classes').update({status:'inactive'}).eq('id',id).eq('school_id',currentSchoolId);
+ if(error)return alert(error.message);await loadOnlineData();go('studentmanagement');
+}
+function smUpdateAdmissionPreview(){
+ const code=(document.getElementById('smSchoolCode')?.value||data.school?.code||'STU').trim()||'STU';
+ const pattern=(document.getElementById('smPattern')?.value||'{SCHOOL}/{YEAR}/{NUMBER}').trim()||'{SCHOOL}/{YEAR}/{NUMBER}';
+ const padding=Math.max(1,Math.min(8,Number(document.getElementById('smPadding')?.value||3)));
+ const year=Number(document.getElementById('smYear')?.value||data.school?.year||new Date().getFullYear());
+ const sample=pattern.replaceAll('{SCHOOL}',code).replaceAll('{YEAR}',String(year)).replaceAll('{NUMBER}',String(1).padStart(padding,'0'));
+ const host=document.getElementById('smAdmissionPreview');if(host)host.innerHTML='Example of the next format: <b>'+esc(sample)+'</b> (illustration only; does not reserve a number).';
+}
+async function smSaveAdmissionSettings(){
+ const school_code=document.getElementById('smSchoolCode').value.trim()||'STU';
+ const number_pattern=document.getElementById('smPattern').value.trim();const number_padding=Number(document.getElementById('smPadding').value||3);
+ if(!number_pattern||!number_pattern.includes('{NUMBER}'))return alert('Pattern must include {NUMBER}.');
+ if(!number_pattern.includes('{YEAR}'))return alert('Pattern must include {YEAR}.');
+ const row={school_id:currentSchoolId,school_code,number_pattern,number_padding,updated_by:currentUser?.id||null,updated_at:new Date().toISOString()};
+ const {error}=await supabaseClient.from('school_admission_settings').upsert(row,{onConflict:'school_id'});
+ if(error)return alert(error.message);document.getElementById('smAdmissionStatus').textContent='Admission number settings saved. New registrations will use this format; existing numbers will remain unchanged.';
+}
+async function generateAdmissionNumber(){
+ if(!supabaseClient||!currentSchoolId)return alert('Supabase session is required.');
+ const year=Number(data.school?.year)||new Date().getFullYear();
+ const {data:number,error}=await supabaseClient.rpc('next_admission_number',{p_school_id:currentSchoolId,p_year:year});
+ if(error)return alert('Could not generate admission number: '+error.message+' Check that the admission settings migration was applied.');
+ const input=document.getElementById('sa');if(input)input.value=number||'';
+}
+async function smCloseYear(){
+ const year=Number(document.getElementById('smYear').value);if(!year)return alert('Enter a valid academic year.');
+ if(!confirm('Close academic year '+year+'? Promotion and corrections should be reviewed first.'))return;
+ const row={school_id:currentSchoolId,academic_year:year,status:'closed',closed_at:new Date().toISOString(),closed_by:currentUser?.id||null};
+ const {error}=await supabaseClient.from('academic_year_controls').upsert(row,{onConflict:'school_id,academic_year'});
+ if(error)return alert(error.message);document.getElementById('smYearStatus').textContent='Academic year '+year+' marked closed.';
+}
+async function smReopenYear(){
+ const year=Number(document.getElementById('smYear').value);const reason=prompt('Reason for reopening academic year '+year+':');if(reason===null)return;if(!reason.trim())return alert('A reason is required.');
+ const {data:existing,error:readError}=await supabaseClient.from('academic_year_controls').select('*').eq('school_id',currentSchoolId).eq('academic_year',year).maybeSingle();
+ if(readError)return alert(readError.message);if(!existing)return alert('No closed-year record was found.');
+ const {error}=await supabaseClient.from('academic_year_controls').update({status:'open',reopened_at:new Date().toISOString(),reopened_by:currentUser?.id||null,reopen_reason:reason.trim()}).eq('id',existing.id);
+ if(error)return alert(error.message);document.getElementById('smYearStatus').textContent='Academic year '+year+' reopened. Reason recorded.';
+}
+async function smCreatePromotionBatch(){
+ const from=Number(document.getElementById('smFromYear').value),to=Number(document.getElementById('smToYear').value);if(!from||to<=from)return alert('The next academic year must be greater than the current year.');
+ const {data:control,error:ce}=await supabaseClient.from('academic_year_controls').select('status').eq('school_id',currentSchoolId).eq('academic_year',from).maybeSingle();
+ if(ce)return alert(ce.message);if(control?.status!=='closed')return alert('Close the academic year before creating a promotion batch.');
+ const {data:batch,error}=await supabaseClient.from('promotion_batches').insert({school_id:currentSchoolId,from_academic_year:from,to_academic_year:to,status:'draft',created_by:currentUser?.id||null}).select().single();
+ if(error)return alert(error.message);document.getElementById('smPromotionStatus').textContent='Promotion batch created: '+batch.id+'. Individual recommendations and decisions must now be added and reviewed before confirmation.';
+}
+async function smLoadTransfers(){
+ const host=document.getElementById('smTransfers');if(!host)return;
+ const {data:rows,error}=await supabaseClient.from('inter_school_transfer_requests').select('*').eq('target_school_id',currentSchoolId).eq('status','pending').order('created_at',{ascending:false});
+ if(error){host.textContent='Could not load transfer requests: '+error.message;return;}
+ host.innerHTML=rows?.length?`<div style="overflow-x:auto"><table><thead><tr><th>Student</th><th>Admission No.</th><th>Reason</th><th>Requested</th><th>Action</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.student_name)}</td><td>${esc(r.admission_number||'—')}</td><td>${esc(r.reason)}</td><td>${esc(String(r.created_at||'').slice(0,10))}</td><td><button onclick="smReviewTransfer('${r.id}','accepted')">ACCEPT</button><button class="danger" onclick="smReviewTransfer('${r.id}','rejected')">REJECT</button></td></tr>`).join('')}</tbody></table></div>`:'<p>No pending transfer requests for this school.</p>';
+}
+async function smReviewTransfer(id,status){
+ const note=prompt(status==='accepted'?'Optional acceptance note:':'Reason for rejection:');if(note===null)return;if(status==='rejected'&&!note.trim())return alert('Please provide a rejection reason.');
+ const {error}=await supabaseClient.from('inter_school_transfer_requests').update({status,reviewed_by:currentUser?.id||null,reviewed_at:new Date().toISOString(),review_note:note.trim()||null}).eq('id',id).eq('target_school_id',currentSchoolId);
+ if(error)return alert(error.message);await smLoadTransfers();
+}
+// Keep the existing Classes page intact; Class & Stream administration lives under Student Management.
+// Student registration: unique admission number and a yearly enrollment-history row.
+async function addStudent(){
+ const n=document.getElementById('sn')?.value.trim();if(!n)return alert('Enter student full name.');
+ if(!supabaseClient||!currentSchoolId)return alert('Online Supabase session is required.');
+ const classId=document.getElementById('sc')?.value||null;let admission=document.getElementById('sa')?.value.trim()||'';
+ if(!admission){const {data:number,error}=await supabaseClient.rpc('next_admission_number',{p_school_id:currentSchoolId,p_year:Number(data.school.year)||new Date().getFullYear()});if(error)return alert('Admission number generation failed: '+error.message);admission=String(number||'');document.getElementById('sa').value=admission;}
+ const {data:duplicate,error:dupeError}=await supabaseClient.from('students').select('id').eq('school_id',currentSchoolId).or(`admission_no.eq.${admission},reg_number.eq.${admission}`).limit(1);
+ if(dupeError)return alert('Could not verify Admission Number: '+dupeError.message);if(duplicate?.length)return alert('This Admission Number is already used in this school. Generate another number or enter a unique one.');
+ let photoUrl=null;const photo=document.getElementById('sphoto')?.files?.[0];if(photo){if(photo.size>2*1024*1024)return alert('Student photo must be 2 MB or smaller.');photoUrl=await fileToDataUrl(photo);}
+ const payload={school_id:currentSchoolId,name:n,admission_no:admission,reg_number:admission,academic_year:Number(data.school.year)||new Date().getFullYear(),class_id:classId,class:cls(classId)||null,date_of_birth:document.getElementById('sdob').value||null,gender:document.getElementById('sgender').value||null,admission_date:document.getElementById('sadmission').value||null,nationality:document.getElementById('snationality').value.trim()||null,religion:document.getElementById('sreligion').value.trim()||null,address:document.getElementById('saddress').value.trim()||null,phone:document.getElementById('sphone').value.trim()||null,email:document.getElementById('semail').value.trim()||null,photo_url:photoUrl,father_name:document.getElementById('sfatherName').value.trim()||null,father_phone:document.getElementById('sfatherPhone').value.trim()||null,father_email:document.getElementById('sfatherEmail').value.trim()||null,father_status:document.getElementById('sfatherStatus').value||null,mother_name:document.getElementById('smotherName').value.trim()||null,mother_phone:document.getElementById('smotherPhone').value.trim()||null,mother_email:document.getElementById('smotherEmail').value.trim()||null,mother_status:document.getElementById('smotherStatus').value||null,guardian_name:document.getElementById('sguardianName').value.trim()||null,guardian_relationship:document.getElementById('sguardianRelationship').value.trim()||null,guardian_phone:document.getElementById('sguardianPhone').value.trim()||null,guardian_email:document.getElementById('sguardianEmail').value.trim()||null,guardian_address:document.getElementById('sguardianAddress').value.trim()||null};
+ const {data:student,error}=await supabaseClient.from('students').insert(payload).select('id').single();if(error)return alert('Student registration failed: '+error.message);
+ const year=Number(data.school.year)||new Date().getFullYear();
+ const {error:enrollmentError}=await supabaseClient.from('student_enrollments').insert({school_id:currentSchoolId,student_id:student.id,academic_year:year,class_id:classId,enrollment_status:'active',started_at:payload.admission_date||new Date().toISOString().slice(0,10),created_by:currentUser?.id||null});
+ if(enrollmentError){alert('Student was registered, but the enrollment history could not be saved: '+enrollmentError.message+'. The student remains marked as Historical Enrollment Pending until this is resolved.');}
+ else {
+  const {error:statusError}=await supabaseClient.from('students').update({history_status:'current_recorded'}).eq('id',student.id).eq('school_id',currentSchoolId);
+  if(statusError)alert('Student and enrollment were saved, but the history status could not be updated: '+statusError.message);
+  else alert('Student registered successfully with Admission Number '+admission+'.');
+ }
+ await loadOnlineData();go('students');
+}
+</script>
+
 </body>
 </html>
